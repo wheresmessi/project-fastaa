@@ -1,0 +1,126 @@
+import React from 'react';
+import { Download, Eye, FileText, BarChart3 } from 'lucide-react';
+
+interface AnalysisResult {
+  id: string;
+  name: string;
+  status: 'completed' | 'running' | 'error';
+  resultType: 'plot' | 'csv' | 'txt';
+  downloadUrl?: string;
+  blob?: Blob;
+  filename?: string;
+  error?: string;
+  tableData?: Record<string, any>;
+}
+
+interface AnalysisResultsProps {
+  results: AnalysisResult[];
+  onDownload: (result: AnalysisResult) => void;
+  onView?: (result: AnalysisResult) => void;
+}
+
+export const AnalysisResults: React.FC<AnalysisResultsProps> = ({ 
+  results, 
+  onDownload, 
+  onView 
+}) => {
+  const getIcon = (resultType: string) => {
+    switch (resultType) {
+      case 'plot':
+        return BarChart3;
+      case 'csv':
+      case 'txt':
+        return FileText;
+      default:
+        return FileText;
+    }
+  };
+
+  const getStatusColor = (status: string) => {
+    switch (status) {
+      case 'completed':
+        return 'text-green-600 bg-green-100';
+      case 'running':
+        return 'text-blue-600 bg-blue-100';
+      case 'error':
+        return 'text-red-600 bg-red-100';
+      default:
+        return 'text-gray-600 bg-gray-100';
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      {results.map((result) => {
+        const Icon = getIcon(result.resultType);
+        const statusColor = getStatusColor(result.status);
+        
+        return (
+          <div key={result.id} className="border border-gray-200 rounded-lg p-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center space-x-3">
+                <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${statusColor}`}>
+                  {result.status === 'running' ? (
+                    <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-current"></div>
+                  ) : (
+                    <Icon className="w-5 h-5" />
+                  )}
+                </div>
+                <div>
+                  <h3 className="font-medium text-gray-900">{result.name}</h3>
+                  <p className="text-sm text-gray-500">
+                    {result.status === 'completed' && 'Analysis completed'}
+                    {result.status === 'running' && 'Analysis in progress...'}
+                    {result.status === 'error' && (result.error || 'Analysis failed')}
+                  </p>
+                </div>
+              </div>
+              
+              {result.status === 'completed' && (
+                <div className="flex items-center space-x-2">
+                  {result.resultType === 'plot' && onView && (
+                    <button
+                      onClick={() => onView(result)}
+                      className="flex items-center space-x-1 text-blue-600 hover:text-blue-700 font-medium text-sm px-3 py-1 rounded-md hover:bg-blue-50 transition-colors"
+                    >
+                      <Eye className="w-4 h-4" />
+                      <span>View</span>
+                    </button>
+                  )}
+                  <button
+                    onClick={() => onDownload(result)}
+                    className="flex items-center space-x-1 text-green-600 hover:text-green-700 font-medium text-sm px-3 py-1 rounded-md hover:bg-green-50 transition-colors"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Download</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {result.status === 'completed' && (result.id === 'gc' || result.id === 'nucleotide') && result.tableData && (
+              <div className="mt-4 overflow-x-auto">
+                <table className="min-w-max table-auto border border-gray-200 rounded">
+                  <thead>
+                    <tr>
+                      {Object.keys(result.tableData).map((key) => (
+                        <th key={key} className="px-3 py-2 border-b text-xs font-semibold text-gray-700 bg-gray-50">{key}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      {Object.values(result.tableData).map((val, i) => (
+                        <td key={i} className="px-3 py-2 border-b text-sm text-gray-900">{val}</td>
+                      ))}
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+};
