@@ -6,6 +6,13 @@ from filter_valid_cds import filter_fasta
 from Bio import SeqIO
 import io
 from collections import Counter
+import matplotlib
+matplotlib.use('Agg')  # Use non-GUI backend for server
+import matplotlib.pyplot as plt
+import numpy as np
+import csv
+import tempfile
+from enc_analysis import process_species_file, generate_combined_frequency_plot
 
 app = Flask(__name__)
 CORS(app)
@@ -13,6 +20,17 @@ UPLOAD_FOLDER = 'uploads'
 FILTERED_FOLDER = 'filtered'
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 os.makedirs(FILTERED_FOLDER, exist_ok=True)
+
+species_colors = {
+    "Panicum_miliaceum": "blue",
+    "Panicum_sumatrense": "green",
+    "Paspalum_scrobiculatum": "red",
+    "Pennisetum_glaucum": "purple",
+    "Setaria_italica": "orange",
+    "Sorghum_bicolor": "cyan",
+    "Echinochloa_esculenta": "magenta",
+    "Eleusine_coracana": "brown",
+}
 
 @app.route('/upload', methods=['POST'])
 def upload_fasta():
@@ -168,6 +186,195 @@ def analyze_nucleotide():
         "success": True,
         "csv": csv,
         "table_data": table_data
+    })
+
+def compute_PR2_ratios(seq):
+    seq = seq.upper().strip()
+    codons = [seq[i:i+3] for i in range(0, len(seq), 3) if len(seq[i:i+3]) == 3]
+    if not codons:
+        return None
+    A3 = T3 = G3 = C3 = 0
+    for codon in codons:
+        base = codon[2]
+        if base == 'A':
+            A3 += 1
+        elif base == 'T':
+            T3 += 1
+        elif base == 'G':
+            G3 += 1
+        elif base == 'C':
+            C3 += 1
+    if (A3 + T3) == 0 or (G3 + C3) == 0:
+        return None
+    A_ratio = A3 / (A3 + T3)
+    G_ratio = G3 / (G3 + C3)
+    return A_ratio, G_ratio
+
+@app.route('/analyze/pr2', methods=['POST'])
+def analyze_pr2():
+    data = request.get_json()
+    filtered_path = data.get('filtered_path')
+    if not filtered_path or not os.path.exists(filtered_path):
+        return jsonify({"success": False, "message": "Filtered file not found"}), 400
+
+    # Use filename (without extension) as species name
+    species = os.path.basename(filtered_path).replace("_filtered.fasta", "")
+    gene_results = []
+
+    for record in SeqIO.parse(filtered_path, "fasta"):
+        gene_id = record.id
+        seq = str(record.seq)
+        if len(seq) >= 3 and seq[-3:] in ["TAA", "TAG", "TGA"]:
+            seq = seq[:-3]
+        ratios = compute_PR2_ratios(seq)
+        if ratios is not None:
+            gene_results.append((gene_id, ratios[0], ratios[1]))
+
+    if not gene_results:
+        return jsonify({"success": False, "message": "No valid CDS for PR2 plot"}), 400
+
+    # Save CSV (optional, for download)
+    csv_output = io.StringIO()
+    writer = csv.writer(csv_output)
+    writer.writerow(["Gene_ID", "A_ratio", "G_ratio"])
+    for gene_id, A_ratio, G_ratio in gene_results:
+        writer.writerow([gene_id, f"{A_ratio:.2f}", f"{G_ratio:.2f}"])
+    csv_output.seek(0)
+
+    # Prepare arrays for plotting
+    A_ratios = np.array([x[1] for x in gene_results])
+    G_ratios = np.array([x[2] for x in gene_results])
+
+    # Create the scatter plot
+    plt.figure(figsize=(8, 6))
+    color = species_colors.get(species, "black")
+    plt.scatter(G_ratios, A_ratios, color=color, alpha=0.6, label=species)
+    plt.axhline(0.5, color="black", linestyle="-")
+    plt.axvline(0.5, color="black", linestyle="-")
+    plt.xlim(0, 1)
+    plt.ylim(0, 1)
+    plt.xlabel("G3/(G3 + C3)")
+    plt.ylabel("A3/(A3 + T3)")
+    plt.title(f"PR2 Plot for {species}")
+    plt.legend()
+
+    # Save plot to a BytesIO buffer
+    img_buf = io.BytesIO()
+    plt.savefig(img_buf, format='png', dpi=150)
+    plt.close()
+    img_buf.seek(0)
+
+    # Return both the plot (as bytes) and the CSV (as string)
+    return send_file(
+        img_buf,
+        mimetype='image/png',
+        as_attachment=True,
+        download_name=f"{species}_PR2_plot.png"
+    )
+
+@app.route('/analyze/enc', methods=['POST'])
+def analyze_enc():
+    data = request.get_json()
+    filtered_path = data.get('filtered_path')
+    if not filtered_path or not os.path.exists(filtered_path):
+        return jsonify({"success": False, "message": "Filtered file not found"}), 400
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        process_species_file(filtered_path, output_dir=tmpdir)
+        generate_combined_frequency_plot(output_dir=tmpdir)
+
+        # Use the full filename for output
+        species_file = os.path.basename(filtered_path)
+        csv_path = os.path.join(tmpdir, f"{species_file}_ENC_data.csv")
+        scatter_path = os.path.join(tmpdir, f"{species_file}_ENC_GC3s_plot.png")
+        freq_csv_path = os.path.join(tmpdir, "Amaranthus_ENC_Frequency_Distribution.csv")
+        freq_plot_path = os.path.join(tmpdir, "Amaranthus_ENC_Frequency_Distribution_Final.png")
+
+        with open(csv_path, "r") as f:
+            enc_csv = f.read()
+        with open(scatter_path, "rb") as f:
+            enc_plot = f.read()
+        with open(freq_csv_path, "r") as f:
+            freq_csv = f.read()
+        with open(freq_plot_path, "rb") as f:
+            freq_plot = f.read()
+
+    import base64
+    species = species_file.replace("_filtered.fasta", "")
+    return jsonify({
+        "success": True,
+        "enc_csv": enc_csv,
+        "enc_plot": base64.b64encode(enc_plot).decode(),
+        "freq_csv": freq_csv,
+        "freq_plot": base64.b64encode(freq_plot).decode(),
+        "species": species
+    })
+
+import glob
+import numpy as np
+import matplotlib.pyplot as plt
+
+def compute_gc_positions(seq):
+    seq = seq.upper().strip()
+    codons = [seq[i:i+3] for i in range(0, len(seq), 3) if len(seq[i:i+3]) == 3]
+    if not codons:
+        return 0.0, 0.0, 0.0
+    gc1 = np.mean([1 if codon[0] in "GC" else 0 for codon in codons])
+    gc2 = np.mean([1 if codon[1] in "GC" else 0 for codon in codons])
+    gc3 = np.mean([1 if codon[2] in "GC" else 0 for codon in codons])
+    return gc1, gc2, gc3
+
+@app.route('/analyze/neutrality', methods=['POST'])
+def analyze_neutrality():
+    data = request.get_json()
+    filtered_path = data.get('filtered_path')
+    if not filtered_path or not os.path.exists(filtered_path):
+        return jsonify({"success": False, "message": "Filtered file not found"}), 400
+
+    species = os.path.basename(filtered_path).replace("_filtered.fasta", "")
+    gc12_list = []
+    gc3_list = []
+
+    for record in SeqIO.parse(filtered_path, "fasta"):
+        seq = str(record.seq)
+        if len(seq) >= 3 and seq[-3:] in ["TAA", "TAG", "TGA"]:
+            seq = seq[:-3]
+        gc1, gc2, gc3 = compute_gc_positions(seq)
+        gc12 = (gc1 + gc2) / 2.0
+        gc12_list.append(gc12)
+        gc3_list.append(gc3)
+
+    gc12_arr = np.array(gc12_list)
+    gc3_arr = np.array(gc3_list)
+
+    # Fit linear regression: GC12 = m * GC3 + b.
+    m, b = np.polyfit(gc3_arr, gc12_arr, 1)
+    r_squared = np.corrcoef(gc3_arr, gc12_arr)[0, 1] ** 2
+
+    # Create the scatter plot.
+    plt.figure(figsize=(8, 6))
+    plt.scatter(gc3_arr, gc12_arr, color="#882D17", edgecolor="black", alpha=0.8)
+    plt.plot(gc3_arr, m * gc3_arr + b, color="black", linewidth=1.5)
+    plt.xlim(0.0, 0.6)
+    plt.ylim(0.0, 0.6)
+    plt.xlabel("GC3", fontsize=14, fontweight="bold")
+    plt.ylabel("GC12", fontsize=14, fontweight="bold")
+    plt.text(0.35, 0.1, f"$y = {m:.4f}x + {b:.4f}$\n$R^2 = {r_squared:.4f}$", fontsize=12, ha="left", style="italic")
+    plt.title(f"Neutrality Plot: {species}", fontsize=16, fontweight="bold")
+
+    import io, base64
+    buf = io.BytesIO()
+    plt.savefig(buf, format='png', dpi=300, bbox_inches="tight")
+    plt.close()
+    buf.seek(0)
+    img_b64 = base64.b64encode(buf.read()).decode()
+
+    return jsonify({
+        "success": True,
+        "plot": img_b64,
+        "filename": f"{species}_neutrality_plot.png",
+        "slope": m,
+        "r_squared": r_squared
     })
 
 if __name__ == '__main__':

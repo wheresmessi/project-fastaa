@@ -1,8 +1,6 @@
-import React, { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { 
-  Upload, 
   FileText, 
-  Play, 
   Save, 
   Settings, 
   BarChart3, 
@@ -15,7 +13,6 @@ import {
   Dna,
   Atom,
   CircuitBoard,
-  AlertCircle,
   CheckCircle,
   Wifi,
   WifiOff
@@ -47,6 +44,8 @@ interface AnalysisResult {
   filename?: string;
   error?: string;
   tableData?: { [key: string]: string | number }; // Add this line
+  plotBlob?: Blob;
+  plotFilename?: string;
 }
 
 function App() {
@@ -58,6 +57,7 @@ function App() {
   const [analysisResults, setAnalysisResults] = useState<AnalysisResult[]>([]);
   const [isRunningAnalyses, setIsRunningAnalyses] = useState(false);
   const [backendConnected, setBackendConnected] = useState<boolean | null>(null);
+  const [viewedResult, setViewedResult] = useState<AnalysisResult | null>(null);
 
   // Check backend connectivity on mount
   useEffect(() => {
@@ -236,6 +236,106 @@ function App() {
           continue;
         }
 
+        // --- Custom logic for PR2 analysis ---
+        if (analysisId === 'pr2') {
+          try {
+            const blob = await ApiService.runPR2Analysis(uploadedFile!.filteredPath);
+            setAnalysisResults(prev => prev.map(result =>
+              result.id === analysisId
+                ? {
+                    ...result,
+                    status: 'completed' as const,
+                    blob,
+                    filename: 'pr2_plot.png',
+                    resultType: 'plot'
+                  }
+                : result
+            ));
+          } catch (error) {
+            setAnalysisResults(prev => prev.map(result =>
+              result.id === analysisId
+                ? {
+                    ...result,
+                    status: 'error' as const,
+                    error: error instanceof Error ? error.message : 'Analysis failed'
+                  }
+                : result
+            ));
+          }
+          continue;
+        }
+
+        // --- Custom logic for ENC analysis ---
+        if (analysisId === 'enc') {
+          const response = await ApiService.runENCAnalysis(uploadedFile!.filteredPath);
+
+          // Convert base64 images to Blob (do this BEFORE setAnalysisResults)
+          let plotBlob: Blob | undefined = undefined;
+          if (response.enc_plot) {
+            const byteCharacters = atob(response.enc_plot);
+            const byteNumbers = new Array(byteCharacters.length);
+            for (let i = 0; i < byteCharacters.length; i++) {
+              byteNumbers[i] = byteCharacters.charCodeAt(i);
+            }
+            plotBlob = new Blob([new Uint8Array(byteNumbers)], { type: 'image/png' });
+          }
+
+          let freqPlotBlob: Blob | undefined = undefined;
+          if (response.freq_plot) {
+            const byteCharacters = atob(response.freq_plot);
+            const byteNumbers = new Array(byteCharacters.length);
+            for (let i = 0; i < byteCharacters.length; i++) {
+              byteNumbers[i] = byteCharacters.charCodeAt(i);
+            }
+            freqPlotBlob = new Blob([new Uint8Array(byteNumbers)], { type: 'image/png' });
+          }
+
+          setAnalysisResults(prev => prev.map(result =>
+            result.id === analysisId
+              ? {
+                  ...result,
+                  status: response.success ? 'completed' : 'error',
+                  blob: new Blob([response.enc_csv], { type: 'text/csv' }),
+                  filename: `${response.species}_ENC_data.csv`,
+                  plotBlob,
+                  plotFilename: `${response.species}_ENC_GC3s_plot.png`,
+                  freqBlob: new Blob([response.freq_csv], { type: 'text/csv' }),
+                  freqFilename: `Amaranthus_ENC_Frequency_Distribution.csv`,
+                  freqPlotBlob,
+                  freqPlotFilename: `Amaranthus_ENC_Frequency_Distribution_Final.png`,
+                  error: response.success ? undefined : response.message,
+                }
+              : result
+          ));
+          continue;
+        }
+
+        // --- Custom logic for Neutrality analysis ---
+        if (analysisId === 'neutrality') {
+  const response = await ApiService.runNeutralityAnalysis(uploadedFile!.filteredPath);
+  let plotBlob: Blob | undefined = undefined;
+  if (response.plot) { // <-- use 'plot' not 'neutrality_plot'
+    const byteCharacters = atob(response.plot);
+    const byteNumbers = new Array(byteCharacters.length);
+    for (let i = 0; i < byteCharacters.length; i++) {
+      byteNumbers[i] = byteCharacters.charCodeAt(i);
+    }
+    plotBlob = new Blob([new Uint8Array(byteNumbers)], { type: 'image/png' });
+  }
+  setAnalysisResults(prev => prev.map(result =>
+    result.id === analysisId
+      ? {
+          ...result,
+          status: response.success ? 'completed' : 'error',
+          plotBlob,
+          plotFilename: response.filename,
+          error: response.success ? undefined : response.message,
+        }
+      : result
+  ));
+  continue;
+}
+
         // --- Default handler for other analyses ---
         const response = await ApiService.runAnalysis(analysisId);
         setAnalysisResults(prev => prev.map(result =>
@@ -271,12 +371,7 @@ function App() {
     }
   }, []);
 
-  const handleViewResult = useCallback((result: AnalysisResult) => {
-    if (result.blob && result.resultType === 'plot') {
-      const url = URL.createObjectURL(result.blob);
-      window.open(url, '_blank');
-    }
-  }, []);
+  
 
   const StepIndicator = ({ step, title, isActive, isCompleted }: { 
     step: number; 
@@ -494,7 +589,7 @@ function App() {
                 <AnalysisResults 
                   results={analysisResults}
                   onDownload={handleDownload}
-                  onView={handleViewResult}
+                  onView={setViewedResult} // <-- This enables the "View" button to work!
                 />
                 
                 {!isRunningAnalyses && (
@@ -622,6 +717,26 @@ function App() {
           </div>
         </div>
       </footer>
+
+      {/* Result Viewer Modal */}
+      {viewedResult && viewedResult.plotBlob && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50">
+          <div className="bg-white rounded-lg p-4 max-w-lg w-full relative">
+            <button
+              onClick={() => setViewedResult(null)}
+              className="absolute top-2 right-2 text-gray-500 hover:text-gray-700"
+            >
+              ✕
+            </button>
+            <h2 className="text-lg font-semibold mb-2">{viewedResult.plotFilename}</h2>
+            <img
+              src={URL.createObjectURL(viewedResult.plotBlob)}
+              alt="Plot"
+              className="w-full h-auto rounded"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

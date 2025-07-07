@@ -109,6 +109,34 @@ export class ApiService {
     return await res.json();
   }
 
+  static async runPR2Analysis(filteredPath: string): Promise<Blob> {
+    const res = await fetch('http://localhost:5000/analyze/pr2', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filtered_path: filteredPath }),
+    });
+    if (!res.ok) throw new Error('PR2 analysis failed');
+    return await res.blob();
+  }
+
+  static async runENCAnalysis(filteredPath: string) {
+    const res = await fetch('http://localhost:5000/analyze/enc', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filtered_path: filteredPath }),
+    });
+    return await res.json();
+  }
+
+  static async runNeutralityAnalysis(filteredPath: string) {
+    const res = await fetch('http://localhost:5000/analyze/neutrality', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filtered_path: filteredPath }),
+    });
+    return await res.json();
+  }
+
   private static getFilenameFromResponse(response: Response): string | null {
     const contentDisposition = response.headers.get('content-disposition');
     if (contentDisposition) {

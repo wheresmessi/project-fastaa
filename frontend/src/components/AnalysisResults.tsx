@@ -1,5 +1,6 @@
 import React from 'react';
 import { Download, Eye, FileText, BarChart3 } from 'lucide-react';
+import { ApiService } from '../services/api.ts';
 
 interface AnalysisResult {
   id: string;
@@ -11,6 +12,8 @@ interface AnalysisResult {
   filename?: string;
   error?: string;
   tableData?: Record<string, any>;
+  plotBlob?: Blob;
+  plotFilename?: string;
 }
 
 interface AnalysisResultsProps {
@@ -116,6 +119,25 @@ export const AnalysisResults: React.FC<AnalysisResultsProps> = ({
                     </tr>
                   </tbody>
                 </table>
+              </div>
+            )}
+
+            {result.plotBlob && result.plotFilename && (
+              <div className="mt-4 flex space-x-2">
+                <button
+                  onClick={() => onView && onView(result)}
+                  className="flex items-center space-x-1 text-blue-600 hover:text-blue-700 font-medium text-sm px-3 py-1 rounded-md hover:bg-blue-50 transition-colors"
+                >
+                  <Eye className="w-4 h-4" />
+                  <span>View</span>
+                </button>
+                <button 
+                  onClick={() => ApiService.downloadFile(result.plotBlob as Blob, result.plotFilename as string)} 
+                  className="flex items-center space-x-1 text-green-600 hover:text-green-700 font-medium text-sm px-3 py-1 rounded-md hover:bg-green-50 transition-colors"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Download ENC–GC3s Plot</span>
+                </button>
               </div>
             )}
           </div>
