@@ -137,6 +137,33 @@ export class ApiService {
     return await res.json();
   }
 
+  static async runCOAAnalysis(filteredPath: string) {
+    const res = await fetch('http://localhost:5000/analyze/coa', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filtered_path: filteredPath }),
+    });
+    return await res.json();
+  }
+
+  static async downloadCOAZip(filteredPath: string) {
+    const res = await fetch('http://localhost:5000/download/coa_zip', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filtered_path: filteredPath }),
+    });
+    if (!res.ok) throw new Error('Download failed');
+    const blob = await res.blob();
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'COA_results.zip';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(url);
+  }
+
   private static getFilenameFromResponse(response: Response): string | null {
     const contentDisposition = response.headers.get('content-disposition');
     if (contentDisposition) {

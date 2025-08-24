@@ -38,14 +38,21 @@ interface AnalysisResult {
   id: string;
   name: string;
   status: 'completed' | 'running' | 'error';
-  resultType: 'plot' | 'csv' | 'txt';
+  resultType: 'plot' | 'csv' | 'txt' | 'coa';
   downloadUrl?: string;
   blob?: Blob;
   filename?: string;
   error?: string;
-  tableData?: { [key: string]: string | number }; // Add this line
+  tableData?: { [key: string]: string | number };
   plotBlob?: Blob;
   plotFilename?: string;
+  // COA-specific properties for multiple files
+  plotBlobs?: Blob[];
+  plotFilenames?: string[];
+  coordsBlobs?: Blob[];
+  coordsFilenames?: string[];
+  codonBlob?: Blob;
+  codonFilename?: string;
 }
 
 function App() {
@@ -102,8 +109,8 @@ function App() {
       name: 'COA', 
       icon: Target, 
       description: 'Correspondence analysis of codon usage', 
-      resultType: 'plot' as const,
-      note: 'Visual plot output'
+      resultType: 'coa' as const,
+      note: 'Multiple plots and data files'
     },
     { 
       id: 'rscu', 
@@ -187,6 +194,66 @@ function App() {
 
     for (const analysisId of selectedAnalyses) {
       try {
+
+        // --- Custom logic for COA analysis ---
+          if (analysisId === 'coa') {
+          const response = await ApiService.runCOAAnalysis(uploadedFile!.filteredPath);
+          if (response.success) {
+            // Handle multiple plots
+            const plotBlobs: Blob[] = [];
+            const plotFilenames: string[] = response.plot_filenames || [];
+            
+            if (response.plots && response.plots.length > 0) {
+              for (const plotBase64 of response.plots) {
+                const byteCharacters = atob(plotBase64);
+                const byteNumbers = new Array(byteCharacters.length);
+                for (let i = 0; i < byteCharacters.length; i++) {
+                  byteNumbers[i] = byteCharacters.charCodeAt(i);
+                }
+                plotBlobs.push(new Blob([new Uint8Array(byteNumbers)], { type: 'image/png' }));
+              }
+            }
+
+            // Handle coordinates and matrix data
+            const coordsBlobs: Blob[] = [];
+            const coordsFilenames: string[] = response.coords_filenames || [];
+            if (response.coords_csvs && response.coords_csvs.length > 0) {
+              for (const csvData of response.coords_csvs) {
+                coordsBlobs.push(new Blob([csvData], { type: 'text/csv' }));
+              }
+            }
+
+            const codonBlob = response.codon_matrix ? new Blob([response.codon_matrix], { type: 'text/csv' }) : undefined;
+
+            setAnalysisResults(prev => prev.map(result =>
+              result.id === analysisId
+                ? {
+                    ...result,
+                    status: 'completed' as const,
+                    plotBlobs,
+                    plotFilenames,
+                    coordsBlobs,
+                    coordsFilenames,
+                    codonBlob,
+                    codonFilename: response.codon_matrix_filename,
+                    resultType: 'coa' as const,
+                    error: undefined,
+                  }
+                : result
+            ));
+          } else {
+            setAnalysisResults(prev => prev.map(result =>
+              result.id === analysisId
+                ? {
+                    ...result,
+                    status: 'error' as const,
+                    error: response.message || 'COA analysis failed',
+                  }
+                : result
+            ));
+          }
+          continue;
+        }
 
         // --- Custom logic for GC analysis ---
         
@@ -366,10 +433,28 @@ function App() {
   }, [selectedAnalyses, analyses, uploadedFile]);
 
   const handleDownload = useCallback((result: AnalysisResult) => {
-    if (result.blob && result.filename) {
+    if (result.resultType === 'coa') {
+      // For COA analysis, download via the ZIP endpoint
+      if (uploadedFile?.filteredPath) {
+        ApiService.downloadCOAZip(uploadedFile.filteredPath);
+      }
+    } else if (result.blob && result.filename) {
+      // For other analysis types with single file
       ApiService.downloadFile(result.blob, result.filename);
+    } else if (result.id === 'pr2') {
+      // PR2 analysis returns a direct file download
+      if (uploadedFile?.filteredPath) {
+        ApiService.runPR2Analysis(uploadedFile.filteredPath)
+          .then(blob => {
+            const filename = `${uploadedFile.name.replace(/\.[^/.]+$/, "")}_PR2_plot.png`;
+            ApiService.downloadFile(blob, filename);
+          })
+          .catch(error => console.error('PR2 download failed:', error));
+      }
+    } else {
+      console.warn('No download method available for this result type');
     }
-  }, []);
+  }, [uploadedFile]);
 
   
 
@@ -719,21 +804,113 @@ function App() {
       </footer>
 
       {/* Result Viewer Modal */}
-      {viewedResult && viewedResult.plotBlob && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50">
-          <div className="bg-white rounded-lg p-4 max-w-lg w-full relative">
+      {viewedResult && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 p-4">
+          <div className="bg-white rounded-lg p-6 max-w-4xl w-full max-h-[90vh] overflow-y-auto relative">
             <button
               onClick={() => setViewedResult(null)}
-              className="absolute top-2 right-2 text-gray-500 hover:text-gray-700"
+              className="absolute top-4 right-4 text-gray-500 hover:text-gray-700 text-2xl"
             >
               ✕
             </button>
-            <h2 className="text-lg font-semibold mb-2">{viewedResult.plotFilename}</h2>
-            <img
-              src={URL.createObjectURL(viewedResult.plotBlob)}
-              alt="Plot"
-              className="w-full h-auto rounded"
-            />
+            
+            <h2 className="text-xl font-semibold mb-4">{viewedResult.name} Results</h2>
+            
+            {/* Single plot view for regular analyses */}
+            {viewedResult.plotBlob && viewedResult.resultType !== 'coa' && (
+              <div>
+                <h3 className="text-lg font-medium mb-2">{viewedResult.plotFilename}</h3>
+                <img
+                  src={URL.createObjectURL(viewedResult.plotBlob)}
+                  alt="Analysis Plot"
+                  className="w-full h-auto rounded shadow-lg"
+                />
+                <div className="mt-4 flex justify-end">
+                  <button
+                    onClick={() => ApiService.downloadFile(viewedResult.plotBlob!, viewedResult.plotFilename!)}
+                    className="bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700"
+                  >
+                    Download Image
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Multiple plots view for COA analysis */}
+            {viewedResult.resultType === 'coa' && (
+              <div className="space-y-6">
+                {/* COA Plots */}
+                {viewedResult.plotBlobs && viewedResult.plotBlobs.length > 0 && (
+                  <div>
+                    <h3 className="text-lg font-medium mb-3">COA Plots</h3>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {viewedResult.plotBlobs.map((blob, index) => (
+                        <div key={index} className="border rounded-lg p-3">
+                          <h4 className="text-sm font-medium mb-2">{viewedResult.plotFilenames?.[index] || `Plot ${index + 1}`}</h4>
+                          <img
+                            src={URL.createObjectURL(blob)}
+                            alt={`COA Plot ${index + 1}`}
+                            className="w-full h-auto rounded shadow-sm"
+                          />
+                          <button
+                            onClick={() => ApiService.downloadFile(blob, viewedResult.plotFilenames?.[index] || `plot_${index + 1}.png`)}
+                            className="mt-2 bg-blue-600 text-white px-3 py-1 rounded text-sm hover:bg-blue-700"
+                          >
+                            Download
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Coordinates Files */}
+                {viewedResult.coordsBlobs && viewedResult.coordsBlobs.length > 0 && (
+                  <div>
+                    <h3 className="text-lg font-medium mb-3">Coordinate Files</h3>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                      {viewedResult.coordsBlobs.map((blob, index) => (
+                        <div key={index} className="flex items-center justify-between bg-gray-50 p-3 rounded">
+                          <span className="text-sm">{viewedResult.coordsFilenames?.[index] || `coordinates_${index + 1}.csv`}</span>
+                          <button
+                            onClick={() => ApiService.downloadFile(blob, viewedResult.coordsFilenames?.[index] || `coordinates_${index + 1}.csv`)}
+                            className="bg-green-600 text-white px-3 py-1 rounded text-sm hover:bg-green-700"
+                          >
+                            Download
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Codon Matrix File */}
+                {viewedResult.codonBlob && (
+                  <div>
+                    <h3 className="text-lg font-medium mb-3">Codon Usage Matrix</h3>
+                    <div className="flex items-center justify-between bg-gray-50 p-3 rounded">
+                      <span className="text-sm">{viewedResult.codonFilename || 'codon_usage_matrix.csv'}</span>
+                      <button
+                        onClick={() => ApiService.downloadFile(viewedResult.codonBlob!, viewedResult.codonFilename || 'codon_usage_matrix.csv')}
+                        className="bg-green-600 text-white px-3 py-1 rounded text-sm hover:bg-green-700"
+                      >
+                        Download
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Download All as ZIP */}
+                <div className="pt-4 border-t">
+                  <button
+                    onClick={() => handleDownload(viewedResult)}
+                    className="w-full bg-purple-600 text-white px-4 py-2 rounded hover:bg-purple-700"
+                  >
+                    Download All COA Results as ZIP
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

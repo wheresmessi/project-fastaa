@@ -13,6 +13,8 @@ import numpy as np
 import csv
 import tempfile
 from enc_analysis import process_species_file, generate_combined_frequency_plot
+import zipfile
+import base64
 
 app = Flask(__name__)
 CORS(app)
@@ -299,7 +301,6 @@ def analyze_enc():
         with open(freq_plot_path, "rb") as f:
             freq_plot = f.read()
 
-    import base64
     species = species_file.replace("_filtered.fasta", "")
     return jsonify({
         "success": True,
@@ -362,7 +363,6 @@ def analyze_neutrality():
     plt.text(0.35, 0.1, f"$y = {m:.4f}x + {b:.4f}$\n$R^2 = {r_squared:.4f}$", fontsize=12, ha="left", style="italic")
     plt.title(f"Neutrality Plot: {species}", fontsize=16, fontweight="bold")
 
-    import io, base64
     buf = io.BytesIO()
     plt.savefig(buf, format='png', dpi=300, bbox_inches="tight")
     plt.close()
@@ -376,6 +376,174 @@ def analyze_neutrality():
         "slope": m,
         "r_squared": r_squared
     })
+
+@app.route('/analyze/coa', methods=['POST'])
+def analyze_coa():
+    import shutil, glob, subprocess, sys, base64, os
+    data = request.get_json()
+    filtered_path = data.get('filtered_path')
+    coa_folder = os.path.abspath(os.path.join(os.path.dirname(__file__), 'coa'))
+    output_dir = os.path.abspath("coa_output")
+    coa_dir = os.path.join(output_dir, "COA_Plots_Styled")
+    os.makedirs(output_dir, exist_ok=True)
+    os.makedirs(coa_dir, exist_ok=True)
+    
+    # Clean up any existing files that might interfere
+    for f in glob.glob("*_valid.fasta") + glob.glob("*_valid.fa") + glob.glob("*_valid.txt"):
+        try:
+            os.remove(f)
+        except:
+            pass
+    if os.path.exists("codon_usage_matrix.csv"):
+        try:
+            os.remove("codon_usage_matrix.csv")
+        except:
+            pass
+    if os.path.exists("COA_Plots_Styled"):
+        try:
+            shutil.rmtree("COA_Plots_Styled")
+        except:
+            pass
+    
+    # Copy input file to working dir as *_valid.fasta
+    base_name = os.path.basename(filtered_path)
+    if base_name.endswith('_filtered.fasta'):
+        safe_name = base_name.replace('_filtered.fasta', '_valid.fasta')
+    elif base_name.endswith('_filtered.fa'):
+        safe_name = base_name.replace('_filtered.fa', '_valid.fa')
+    elif base_name.endswith('_filtered.txt'):
+        safe_name = base_name.replace('_filtered.txt', '_valid.txt')
+    elif base_name.endswith('.fasta'):
+        safe_name = base_name.replace('.fasta', '_valid.fasta')
+    elif base_name.endswith('.fa'):
+        safe_name = base_name.replace('.fa', '_valid.fa')
+    elif base_name.endswith('.txt'):
+        safe_name = base_name.replace('.txt', '_valid.txt')
+    else:
+        safe_name = base_name + '_valid.fasta'
+    working_fasta = os.path.join(os.getcwd(), safe_name)
+    shutil.copy2(filtered_path, working_fasta)
+    # Step 1: Generate codon usage matrix
+    matrix_script = os.path.join(coa_folder, "generate_codon_usage_matrix (1).py")
+    result_matrix = subprocess.run([sys.executable, matrix_script], cwd=os.getcwd(), capture_output=True, text=True)
+    if result_matrix.returncode != 0:
+        return jsonify({"success": False, "message": "Codon usage matrix generation failed.", "error": result_matrix.stderr}), 500
+    # Step 2: Run COA
+    coa_script = os.path.join(coa_folder, "run_species_wise_coa_final (1).py")
+    result_coa = subprocess.run([sys.executable, coa_script], cwd=os.getcwd(), capture_output=True, text=True)
+    if result_coa.returncode != 0:
+        return jsonify({"success": False, "message": "COA step failed.", "error": result_coa.stderr}), 500
+    # Step 3: Move outputs to output_dir
+    for f in glob.glob("COA_Plots_Styled/*"):
+        dest_file = os.path.join(coa_dir, os.path.basename(f))
+        if os.path.exists(dest_file):
+            os.remove(dest_file)
+        shutil.move(f, coa_dir)
+    if os.path.exists("codon_usage_matrix.csv"):
+        dest_matrix = os.path.join(output_dir, "codon_usage_matrix.csv")
+        if os.path.exists(dest_matrix):
+            os.remove(dest_matrix)
+        shutil.move("codon_usage_matrix.csv", output_dir)
+    # Step 4: Collect outputs
+    def encode_img(path):
+        with open(path, "rb") as f:
+            return base64.b64encode(f.read()).decode()
+    plot_files = glob.glob(os.path.join(coa_dir, "*_COA_plot_styled.png"))
+    coords_files = glob.glob(os.path.join(coa_dir, "*_COA_coordinates.csv"))
+    codon_matrix_path = os.path.join(output_dir, "codon_usage_matrix.csv")
+    response = {
+        "success": True,
+        "plots": [encode_img(p) for p in plot_files],
+        "plot_filenames": [os.path.basename(p) for p in plot_files],
+        "coords_csvs": [open(p).read() for p in coords_files],
+        "coords_filenames": [os.path.basename(p) for p in coords_files],
+        "codon_matrix": open(codon_matrix_path).read() if os.path.exists(codon_matrix_path) else None,
+        "codon_matrix_filename": os.path.basename(codon_matrix_path) if os.path.exists(codon_matrix_path) else None,
+        "stdout_matrix": result_matrix.stdout,
+        "stdout_coa": result_coa.stdout
+    }
+    return jsonify(response)
+
+@app.route('/download/coa_zip', methods=['POST'])
+def download_coa_zip():
+    data = request.get_json()
+    filtered_path = data.get('filtered_path')
+    if not filtered_path or not os.path.exists(filtered_path):
+        return jsonify({"success": False, "message": "Filtered file not found"}), 400
+
+    # Use the COA analysis logic to generate files
+    import shutil, glob, subprocess, sys
+    coa_folder = os.path.abspath(os.path.join(os.path.dirname(__file__), 'coa'))
+    output_dir = os.path.abspath("coa_output")
+    coa_dir = os.path.join(output_dir, "COA_Plots_Styled")
+    os.makedirs(output_dir, exist_ok=True)
+    os.makedirs(coa_dir, exist_ok=True)
+    
+    # Clean up and prepare input file
+    for f in glob.glob("*_valid.fasta") + glob.glob("*_valid.fa") + glob.glob("*_valid.txt"):
+        try:
+            os.remove(f)
+        except:
+            pass
+    
+    base_name = os.path.basename(filtered_path)
+    if base_name.endswith('_filtered.fasta'):
+        safe_name = base_name.replace('_filtered.fasta', '_valid.fasta')
+    elif base_name.endswith('_filtered.fa'):
+        safe_name = base_name.replace('_filtered.fa', '_valid.fa')
+    elif base_name.endswith('_filtered.txt'):
+        safe_name = base_name.replace('_filtered.txt', '_valid.txt')
+    elif base_name.endswith('.fasta'):
+        safe_name = base_name.replace('.fasta', '_valid.fasta')
+    elif base_name.endswith('.fa'):
+        safe_name = base_name.replace('.fa', '_valid.fa')
+    elif base_name.endswith('.txt'):
+        safe_name = base_name.replace('.txt', '_valid.txt')
+    else:
+        safe_name = base_name + '_valid.fasta'
+    working_fasta = os.path.join(os.getcwd(), safe_name)
+    shutil.copy2(filtered_path, working_fasta)
+
+    # Run COA pipeline
+    matrix_script = os.path.join(coa_folder, "generate_codon_usage_matrix (1).py")
+    result_matrix = subprocess.run([sys.executable, matrix_script], cwd=os.getcwd(), capture_output=True, text=True)
+    if result_matrix.returncode != 0:
+        return jsonify({"success": False, "message": "COA analysis failed"}), 500
+    
+    coa_script = os.path.join(coa_folder, "run_species_wise_coa_final (1).py")
+    result_coa = subprocess.run([sys.executable, coa_script], cwd=os.getcwd(), capture_output=True, text=True)
+    if result_coa.returncode != 0:
+        return jsonify({"success": False, "message": "COA analysis failed"}), 500
+
+    # Move outputs
+    for f in glob.glob("COA_Plots_Styled/*"):
+        dest_file = os.path.join(coa_dir, os.path.basename(f))
+        if os.path.exists(dest_file):
+            os.remove(dest_file)
+        shutil.move(f, coa_dir)
+    if os.path.exists("codon_usage_matrix.csv"):
+        dest_matrix = os.path.join(output_dir, "codon_usage_matrix.csv")
+        if os.path.exists(dest_matrix):
+            os.remove(dest_matrix)
+        shutil.move("codon_usage_matrix.csv", output_dir)
+
+    # Create zip with actual generated files
+    plot_files = glob.glob(os.path.join(coa_dir, "*_COA_plot_styled.png"))
+    coords_files = glob.glob(os.path.join(coa_dir, "*_COA_coordinates.csv"))
+    codon_matrix_path = os.path.join(output_dir, "codon_usage_matrix.csv")
+
+    mem_zip = io.BytesIO()
+    with zipfile.ZipFile(mem_zip, 'w') as zf:
+        for plot_file in plot_files:
+            zf.write(plot_file, arcname=os.path.basename(plot_file))
+        for coords_file in coords_files:
+            zf.write(coords_file, arcname=os.path.basename(coords_file))
+        if os.path.exists(codon_matrix_path):
+            zf.write(codon_matrix_path, arcname=os.path.basename(codon_matrix_path))
+
+    mem_zip.seek(0)
+    species_name = os.path.basename(filtered_path).split('.')[0].replace('_filtered', '')
+    return send_file(mem_zip, mimetype='application/zip', as_attachment=True, download_name=f"{species_name}_COA_results.zip")
 
 if __name__ == '__main__':
     app.run(debug=True, host='0.0.0.0')

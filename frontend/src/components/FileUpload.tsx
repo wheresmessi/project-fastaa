@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { Upload, FileText, AlertCircle } from 'lucide-react';
+import { Upload, AlertCircle } from 'lucide-react';
 
 interface FileUploadProps {
   onFileUpload: (file: File) => void;
@@ -27,7 +27,7 @@ export const FileUpload: React.FC<FileUploadProps> = ({ onFileUpload, isUploadin
     
     if (e.dataTransfer.files && e.dataTransfer.files[0]) {
       const file = e.dataTransfer.files[0];
-      if (file.name.toLowerCase().endsWith('.fasta') || file.name.toLowerCase().endsWith('.fa')) {
+      if (file.name.toLowerCase().endsWith('.fasta') || file.name.toLowerCase().endsWith('.fa') || file.name.toLowerCase().endsWith('.txt')) {
         onFileUpload(file);
       }
     }
@@ -45,8 +45,8 @@ export const FileUpload: React.FC<FileUploadProps> = ({ onFileUpload, isUploadin
       <div className="w-16 h-16 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-4">
         <Upload className="w-8 h-8 text-green-600" />
       </div>
-      <h2 className="text-xl font-semibold text-gray-900 mb-2">Upload FASTA File</h2>
-      <p className="text-gray-500 mb-8">Select your FASTA file containing coding sequences</p>
+      <h2 className="text-xl font-semibold text-gray-900 mb-2">Upload FASTA/TXT File</h2>
+      <p className="text-gray-500 mb-8">Select your FASTA or TXT file containing coding sequences</p>
       
       <div
         className={`border-2 border-dashed rounded-lg p-12 mb-6 transition-colors ${
@@ -65,7 +65,7 @@ export const FileUpload: React.FC<FileUploadProps> = ({ onFileUpload, isUploadin
           type="file"
           id="file-upload"
           className="hidden"
-          accept=".fasta,.fa"
+          accept=".fasta,.fa,.txt"
           onChange={handleChange}
           disabled={isUploading}
         />
@@ -78,9 +78,9 @@ export const FileUpload: React.FC<FileUploadProps> = ({ onFileUpload, isUploadin
           ) : (
             <div className="flex flex-col items-center">
               <Upload className="w-12 h-12 text-gray-400 mb-4" />
-              <p className="text-gray-600">Drag & drop your FASTA file here</p>
+              <p className="text-gray-600">Drag & drop your FASTA/TXT file here</p>
               <p className="text-sm text-gray-400 mt-2">or click to browse</p>
-              <p className="text-xs text-gray-400 mt-2">Supported formats: .fasta, .fa</p>
+              <p className="text-xs text-gray-400 mt-2">Supported formats: .fasta, .fa, .txt</p>
             </div>
           )}
         </label>

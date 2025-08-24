@@ -6,7 +6,7 @@ interface AnalysisResult {
   id: string;
   name: string;
   status: 'completed' | 'running' | 'error';
-  resultType: 'plot' | 'csv' | 'txt';
+  resultType: 'plot' | 'csv' | 'txt' | 'coa';
   downloadUrl?: string;
   blob?: Blob;
   filename?: string;
@@ -14,6 +14,13 @@ interface AnalysisResult {
   tableData?: Record<string, any>;
   plotBlob?: Blob;
   plotFilename?: string;
+  // COA-specific properties for multiple files
+  plotBlobs?: Blob[];
+  plotFilenames?: string[];
+  coordsBlobs?: Blob[];
+  coordsFilenames?: string[];
+  codonBlob?: Blob;
+  codonFilename?: string;
 }
 
 interface AnalysisResultsProps {
@@ -30,6 +37,8 @@ export const AnalysisResults: React.FC<AnalysisResultsProps> = ({
   const getIcon = (resultType: string) => {
     switch (resultType) {
       case 'plot':
+        return BarChart3;
+      case 'coa':
         return BarChart3;
       case 'csv':
       case 'txt':
@@ -81,7 +90,7 @@ export const AnalysisResults: React.FC<AnalysisResultsProps> = ({
               
               {result.status === 'completed' && (
                 <div className="flex items-center space-x-2">
-                  {result.resultType === 'plot' && onView && (
+                  {(result.resultType === 'plot' || result.resultType === 'coa') && onView && (
                     <button
                       onClick={() => onView(result)}
                       className="flex items-center space-x-1 text-blue-600 hover:text-blue-700 font-medium text-sm px-3 py-1 rounded-md hover:bg-blue-50 transition-colors"
@@ -122,7 +131,61 @@ export const AnalysisResults: React.FC<AnalysisResultsProps> = ({
               </div>
             )}
 
-            {result.plotBlob && result.plotFilename && (
+            {/* COA-specific display for multiple plots */}
+            {result.status === 'completed' && result.resultType === 'coa' && result.plotBlobs && result.plotFilenames && (
+              <div className="mt-4">
+                <h4 className="text-sm font-medium text-gray-700 mb-2">COA Analysis Results:</h4>
+                <div className="space-y-2">
+                  {result.plotFilenames.map((filename, index) => (
+                    <div key={index} className="flex items-center justify-between bg-gray-50 p-2 rounded">
+                      <span className="text-sm text-gray-600">{filename}</span>
+                      <div className="flex space-x-1">
+                        <button
+                          onClick={() => {
+                            const url = URL.createObjectURL(result.plotBlobs![index]);
+                            window.open(url, '_blank');
+                            URL.revokeObjectURL(url);
+                          }}
+                          className="text-blue-600 hover:text-blue-700 text-xs px-2 py-1 rounded hover:bg-blue-50"
+                        >
+                          View
+                        </button>
+                        <button
+                          onClick={() => ApiService.downloadFile(result.plotBlobs![index], filename)}
+                          className="text-green-600 hover:text-green-700 text-xs px-2 py-1 rounded hover:bg-green-50"
+                        >
+                          Download
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                  {result.coordsFilenames && result.coordsBlobs && result.coordsFilenames.map((filename, index) => (
+                    <div key={`coords-${index}`} className="flex items-center justify-between bg-gray-50 p-2 rounded">
+                      <span className="text-sm text-gray-600">{filename}</span>
+                      <button
+                        onClick={() => ApiService.downloadFile(result.coordsBlobs![index], filename)}
+                        className="text-green-600 hover:text-green-700 text-xs px-2 py-1 rounded hover:bg-green-50"
+                      >
+                        Download CSV
+                      </button>
+                    </div>
+                  ))}
+                  {result.codonBlob && result.codonFilename && (
+                    <div className="flex items-center justify-between bg-gray-50 p-2 rounded">
+                      <span className="text-sm text-gray-600">{result.codonFilename}</span>
+                      <button
+                        onClick={() => ApiService.downloadFile(result.codonBlob!, result.codonFilename!)}
+                        className="text-green-600 hover:text-green-700 text-xs px-2 py-1 rounded hover:bg-green-50"
+                      >
+                        Download Matrix
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {result.plotBlob && result.plotFilename && result.resultType !== 'coa' && (
               <div className="mt-4 flex space-x-2">
                 <button
                   onClick={() => onView && onView(result)}
