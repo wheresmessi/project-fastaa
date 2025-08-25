@@ -6,7 +6,7 @@ interface AnalysisResult {
   id: string;
   name: string;
   status: 'completed' | 'running' | 'error';
-  resultType: 'plot' | 'csv' | 'txt' | 'coa';
+  resultType: 'plot' | 'csv' | 'txt' | 'coa' | 'rscu';
   downloadUrl?: string;
   blob?: Blob;
   filename?: string;
@@ -21,6 +21,19 @@ interface AnalysisResult {
   coordsFilenames?: string[];
   codonBlob?: Blob;
   codonFilename?: string;
+  // RSCU-specific properties
+  rscuHighBlob?: Blob;
+  rscuHighFilename?: string;
+  deltaRscuBlob?: Blob;
+  deltaRscuFilename?: string;
+  summaryBlob?: Blob;
+  summaryFilename?: string;
+  species?: string;
+  numGenes?: number;
+  highFreqCodonsCount?: number;
+  highFreqCodons?: string[];
+  optimalCodonsCount?: number;
+  optimalCodons?: string[];
 }
 
 interface AnalysisResultsProps {
@@ -39,6 +52,8 @@ export const AnalysisResults: React.FC<AnalysisResultsProps> = ({
       case 'plot':
         return BarChart3;
       case 'coa':
+        return BarChart3;
+      case 'rscu':
         return BarChart3;
       case 'csv':
       case 'txt':
@@ -90,7 +105,7 @@ export const AnalysisResults: React.FC<AnalysisResultsProps> = ({
               
               {result.status === 'completed' && (
                 <div className="flex items-center space-x-2">
-                  {(result.resultType === 'plot' || result.resultType === 'coa') && onView && (
+                  {(result.resultType === 'plot' || result.resultType === 'coa' || result.resultType === 'rscu') && onView && (
                     <button
                       onClick={() => onView(result)}
                       className="flex items-center space-x-1 text-blue-600 hover:text-blue-700 font-medium text-sm px-3 py-1 rounded-md hover:bg-blue-50 transition-colors"
@@ -185,7 +200,78 @@ export const AnalysisResults: React.FC<AnalysisResultsProps> = ({
               </div>
             )}
 
-            {result.plotBlob && result.plotFilename && result.resultType !== 'coa' && (
+            {/* RSCU-specific display for multiple files */}
+            {result.status === 'completed' && result.resultType === 'rscu' && (
+              <div className="mt-4">
+                <h4 className="text-sm font-medium text-gray-700 mb-2">RSCU Analysis Results:</h4>
+                <div className="space-y-2">
+                  {/* Analysis Summary */}
+                  {result.species && (
+                    <div className="bg-blue-50 p-3 rounded-lg">
+                      <div className="grid grid-cols-2 gap-2 text-sm">
+                        <div><span className="font-medium">Species:</span> {result.species}</div>
+                        <div><span className="font-medium">Number of Genes:</span> {result.numGenes || 'N/A'}</div>
+                        <div><span className="font-medium">High Frequency Codons:</span> {result.highFreqCodonsCount || 0}</div>
+                        <div><span className="font-medium">Optimal Codons:</span> {result.optimalCodonsCount || 0}</div>
+                      </div>
+                      {result.highFreqCodons && result.highFreqCodons.length > 0 && (
+                        <div className="mt-2">
+                          <span className="font-medium text-xs">High Frequency Codons:</span>
+                          <div className="text-xs text-gray-600 mt-1">{result.highFreqCodons.join(', ')}</div>
+                        </div>
+                      )}
+                      {result.optimalCodons && result.optimalCodons.length > 0 && (
+                        <div className="mt-2">
+                          <span className="font-medium text-xs">Optimal Codons:</span>
+                          <div className="text-xs text-gray-600 mt-1">{result.optimalCodons.join(', ')}</div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  
+                  {/* RSCU High file */}
+                  {result.rscuHighBlob && result.rscuHighFilename && (
+                    <div className="flex items-center justify-between bg-gray-50 p-2 rounded">
+                      <span className="text-sm text-gray-600">{result.rscuHighFilename}</span>
+                      <button
+                        onClick={() => ApiService.downloadFile(result.rscuHighBlob!, result.rscuHighFilename!)}
+                        className="text-green-600 hover:text-green-700 text-xs px-2 py-1 rounded hover:bg-green-50"
+                      >
+                        Download
+                      </button>
+                    </div>
+                  )}
+                  
+                  {/* Delta RSCU file */}
+                  {result.deltaRscuBlob && result.deltaRscuFilename && (
+                    <div className="flex items-center justify-between bg-gray-50 p-2 rounded">
+                      <span className="text-sm text-gray-600">{result.deltaRscuFilename}</span>
+                      <button
+                        onClick={() => ApiService.downloadFile(result.deltaRscuBlob!, result.deltaRscuFilename!)}
+                        className="text-green-600 hover:text-green-700 text-xs px-2 py-1 rounded hover:bg-green-50"
+                      >
+                        Download
+                      </button>
+                    </div>
+                  )}
+                  
+                  {/* Summary file */}
+                  {result.summaryBlob && result.summaryFilename && (
+                    <div className="flex items-center justify-between bg-gray-50 p-2 rounded">
+                      <span className="text-sm text-gray-600">{result.summaryFilename}</span>
+                      <button
+                        onClick={() => ApiService.downloadFile(result.summaryBlob!, result.summaryFilename!)}
+                        className="text-green-600 hover:text-green-700 text-xs px-2 py-1 rounded hover:bg-green-50"
+                      >
+                        Download
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {result.plotBlob && result.plotFilename && result.resultType !== 'coa' && result.resultType !== 'rscu' && (
               <div className="mt-4 flex space-x-2">
                 <button
                   onClick={() => onView && onView(result)}

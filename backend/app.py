@@ -15,6 +15,7 @@ import tempfile
 from enc_analysis import process_species_file, generate_combined_frequency_plot
 import zipfile
 import base64
+from rscu_analysis import process_rscu_analysis, create_rscu_visualizations, save_rscu_data_files
 
 app = Flask(__name__)
 CORS(app)
@@ -544,6 +545,106 @@ def download_coa_zip():
     mem_zip.seek(0)
     species_name = os.path.basename(filtered_path).split('.')[0].replace('_filtered', '')
     return send_file(mem_zip, mimetype='application/zip', as_attachment=True, download_name=f"{species_name}_COA_results.zip")
+
+@app.route('/analyze/rscu', methods=['POST'])
+def analyze_rscu():
+    """Analyze RSCU (Relative Synonymous Codon Usage) for the filtered FASTA file."""
+    data = request.get_json()
+    filtered_path = data.get('filtered_path')
+    
+    if not filtered_path or not os.path.exists(filtered_path):
+        return jsonify({"success": False, "message": "Filtered file not found"}), 400
+    
+    try:
+        # Run RSCU analysis
+        results = process_rscu_analysis(filtered_path)
+        
+        if not results:
+            return jsonify({"success": False, "message": "No valid sequences found for RSCU analysis"}), 400
+        
+        species = results['species']
+        
+        # Create output directory
+        output_dir = os.path.join('rscu_output', species)
+        os.makedirs(output_dir, exist_ok=True)
+        
+        # Generate visualization
+        fig = create_rscu_visualizations(results)
+        plot_path = os.path.join(output_dir, f"{species}_RSCU_analysis.png")
+        fig.savefig(plot_path, dpi=300, bbox_inches='tight')
+        plt.close(fig)
+        
+        # Save data files
+        data_files = save_rscu_data_files(results, output_dir)
+        
+        # Read plot as blob
+        with open(plot_path, 'rb') as f:
+            plot_data = f.read()
+        
+        # Read CSV files as blobs
+        with open(data_files['rscu_high_file'], 'rb') as f:
+            rscu_high_data = f.read()
+        
+        with open(data_files['delta_rscu_file'], 'rb') as f:
+            delta_rscu_data = f.read()
+        
+        with open(data_files['summary_file'], 'rb') as f:
+            summary_data = f.read()
+        
+        return jsonify({
+            "success": True,
+            "message": "RSCU analysis completed successfully",
+            "species": species,
+            "num_genes": results['num_genes'],
+            "high_freq_codons_count": len(results['high_freq_codons']),
+            "high_freq_codons": results['high_freq_codons'],
+            "optimal_codons_count": len(results['optimal_codons']),
+            "optimal_codons": results['optimal_codons'],
+            "plot_data": base64.b64encode(plot_data).decode('utf-8'),
+            "plot_filename": f"{species}_RSCU_analysis.png",
+            "rscu_high_data": base64.b64encode(rscu_high_data).decode('utf-8'),
+            "rscu_high_filename": f"{species}_RSCU_high.csv",
+            "delta_rscu_data": base64.b64encode(delta_rscu_data).decode('utf-8'),
+            "delta_rscu_filename": f"{species}_Delta_RSCU.csv",
+            "summary_data": base64.b64encode(summary_data).decode('utf-8'),
+            "summary_filename": f"{species}_RSCU_summary.csv"
+        })
+        
+    except Exception as e:
+        return jsonify({"success": False, "message": f"RSCU analysis failed: {str(e)}"}), 500
+
+@app.route('/download/rscu_zip', methods=['POST'])
+def download_rscu_zip():
+    """Download all RSCU analysis results as a ZIP file."""
+    data = request.get_json()
+    filtered_path = data.get('filtered_path')
+    
+    if not filtered_path or not os.path.exists(filtered_path):
+        return jsonify({"success": False, "message": "Filtered file not found"}), 400
+    
+    try:
+        # Get species name from the file path
+        species_name = os.path.basename(filtered_path).split('.')[0].replace('_filtered', '')
+        output_dir = os.path.join('rscu_output', species_name)
+        
+        if not os.path.exists(output_dir):
+            return jsonify({"success": False, "message": "RSCU analysis not found. Please run analysis first."}), 400
+        
+        # Create ZIP file in memory
+        mem_zip = io.BytesIO()
+        with zipfile.ZipFile(mem_zip, 'w') as zf:
+            # Add all files from the output directory
+            for root, dirs, files in os.walk(output_dir):
+                for file in files:
+                    file_path = os.path.join(root, file)
+                    arcname = os.path.relpath(file_path, output_dir)
+                    zf.write(file_path, arcname)
+        
+        mem_zip.seek(0)
+        return send_file(mem_zip, mimetype='application/zip', as_attachment=True, download_name=f"{species_name}_RSCU_results.zip")
+        
+    except Exception as e:
+        return jsonify({"success": False, "message": f"Download failed: {str(e)}"}), 500
 
 if __name__ == '__main__':
     app.run(debug=True, host='0.0.0.0')

@@ -38,7 +38,7 @@ interface AnalysisResult {
   id: string;
   name: string;
   status: 'completed' | 'running' | 'error';
-  resultType: 'plot' | 'csv' | 'txt' | 'coa';
+  resultType: 'plot' | 'csv' | 'txt' | 'coa' | 'rscu';
   downloadUrl?: string;
   blob?: Blob;
   filename?: string;
@@ -53,6 +53,19 @@ interface AnalysisResult {
   coordsFilenames?: string[];
   codonBlob?: Blob;
   codonFilename?: string;
+  // RSCU-specific properties
+  rscuHighBlob?: Blob;
+  rscuHighFilename?: string;
+  deltaRscuBlob?: Blob;
+  deltaRscuFilename?: string;
+  summaryBlob?: Blob;
+  summaryFilename?: string;
+  species?: string;
+  numGenes?: number;
+  highFreqCodonsCount?: number;
+  highFreqCodons?: string[];
+  optimalCodonsCount?: number;
+  optimalCodons?: string[];
 }
 
 function App() {
@@ -255,6 +268,104 @@ function App() {
           continue;
         }
 
+        // --- Custom logic for RSCU analysis ---
+        if (analysisId === 'rscu') {
+          try {
+            const response = await ApiService.runRSCUAnalysis(uploadedFile!.filteredPath);
+            
+            if (response.success) {
+              // Convert base64 images to Blob
+              let plotBlob: Blob | undefined = undefined;
+              if (response.plot_data) {
+                const byteCharacters = atob(response.plot_data);
+                const byteNumbers = new Array(byteCharacters.length);
+                for (let i = 0; i < byteCharacters.length; i++) {
+                  byteNumbers[i] = byteCharacters.charCodeAt(i);
+                }
+                plotBlob = new Blob([new Uint8Array(byteNumbers)], { type: 'image/png' });
+              }
+
+              // Convert base64 CSV files to Blobs
+              let rscuHighBlob: Blob | undefined = undefined;
+              if (response.rscu_high_data) {
+                const byteCharacters = atob(response.rscu_high_data);
+                const byteNumbers = new Array(byteCharacters.length);
+                for (let i = 0; i < byteCharacters.length; i++) {
+                  byteNumbers[i] = byteCharacters.charCodeAt(i);
+                }
+                rscuHighBlob = new Blob([new Uint8Array(byteNumbers)], { type: 'text/csv' });
+              }
+
+              let deltaRscuBlob: Blob | undefined = undefined;
+              if (response.delta_rscu_data) {
+                const byteCharacters = atob(response.delta_rscu_data);
+                const byteNumbers = new Array(byteCharacters.length);
+                for (let i = 0; i < byteCharacters.length; i++) {
+                  byteNumbers[i] = byteCharacters.charCodeAt(i);
+                }
+                deltaRscuBlob = new Blob([new Uint8Array(byteNumbers)], { type: 'text/csv' });
+              }
+
+              let summaryBlob: Blob | undefined = undefined;
+              if (response.summary_data) {
+                const byteCharacters = atob(response.summary_data);
+                const byteNumbers = new Array(byteCharacters.length);
+                for (let i = 0; i < byteCharacters.length; i++) {
+                  byteNumbers[i] = byteCharacters.charCodeAt(i);
+                }
+                summaryBlob = new Blob([new Uint8Array(byteNumbers)], { type: 'text/csv' });
+              }
+
+              setAnalysisResults(prev => prev.map(result =>
+                result.id === analysisId
+                  ? {
+                      ...result,
+                      status: 'completed' as const,
+                      resultType: 'rscu' as const,
+                      plotBlob,
+                      plotFilename: response.plot_filename,
+                      // RSCU-specific properties for multiple files
+                      rscuHighBlob,
+                      rscuHighFilename: response.rscu_high_filename,
+                      deltaRscuBlob,
+                      deltaRscuFilename: response.delta_rscu_filename,
+                      summaryBlob,
+                      summaryFilename: response.summary_filename,
+                      // Summary data for display
+                      species: response.species,
+                      numGenes: response.num_genes,
+                      highFreqCodonsCount: response.high_freq_codons_count,
+                      highFreqCodons: response.high_freq_codons,
+                      optimalCodonsCount: response.optimal_codons_count,
+                      optimalCodons: response.optimal_codons,
+                    }
+                  : result
+              ));
+            } else {
+              setAnalysisResults(prev => prev.map(result =>
+                result.id === analysisId
+                  ? {
+                      ...result,
+                      status: 'error' as const,
+                      error: response.message || 'RSCU analysis failed',
+                    }
+                  : result
+              ));
+            }
+          } catch (error) {
+            setAnalysisResults(prev => prev.map(result =>
+              result.id === analysisId
+                ? {
+                    ...result,
+                    status: 'error' as const,
+                    error: error instanceof Error ? error.message : 'RSCU analysis failed',
+                  }
+                : result
+            ));
+          }
+          continue;
+        }
+
         // --- Custom logic for GC analysis ---
         
         if (analysisId === 'gc') {
@@ -437,6 +548,11 @@ function App() {
       // For COA analysis, download via the ZIP endpoint
       if (uploadedFile?.filteredPath) {
         ApiService.downloadCOAZip(uploadedFile.filteredPath);
+      }
+    } else if (result.resultType === 'rscu') {
+      // For RSCU analysis, download via the ZIP endpoint
+      if (uploadedFile?.filteredPath) {
+        ApiService.downloadRSCUZip(uploadedFile.filteredPath);
       }
     } else if (result.blob && result.filename) {
       // For other analysis types with single file
@@ -817,7 +933,7 @@ function App() {
             <h2 className="text-xl font-semibold mb-4">{viewedResult.name} Results</h2>
             
             {/* Single plot view for regular analyses */}
-            {viewedResult.plotBlob && viewedResult.resultType !== 'coa' && (
+            {viewedResult.plotBlob && viewedResult.resultType !== 'coa' && viewedResult.resultType !== 'rscu' && (
               <div>
                 <h3 className="text-lg font-medium mb-2">{viewedResult.plotFilename}</h3>
                 <img
@@ -907,6 +1023,114 @@ function App() {
                     className="w-full bg-purple-600 text-white px-4 py-2 rounded hover:bg-purple-700"
                   >
                     Download All COA Results as ZIP
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* RSCU analysis view */}
+            {viewedResult.resultType === 'rscu' && (
+              <div className="space-y-6">
+                {/* RSCU Analysis Summary */}
+                {viewedResult.species && (
+                  <div className="bg-blue-50 p-4 rounded-lg">
+                    <h3 className="text-lg font-medium mb-3">RSCU Analysis Summary</h3>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div><span className="font-medium">Species:</span> {viewedResult.species}</div>
+                      <div><span className="font-medium">Number of Genes:</span> {viewedResult.numGenes || 'N/A'}</div>
+                      <div><span className="font-medium">High Frequency Codons:</span> {viewedResult.highFreqCodonsCount || 0}</div>
+                      <div><span className="font-medium">Optimal Codons:</span> {viewedResult.optimalCodonsCount || 0}</div>
+                    </div>
+                    {viewedResult.highFreqCodons && viewedResult.highFreqCodons.length > 0 && (
+                      <div className="mt-3">
+                        <span className="font-medium">High Frequency Codons:</span>
+                        <div className="text-sm text-gray-600 mt-1 flex flex-wrap gap-1">
+                          {viewedResult.highFreqCodons.map(codon => (
+                            <span key={codon} className="bg-red-100 px-2 py-1 rounded text-xs">{codon}</span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {viewedResult.optimalCodons && viewedResult.optimalCodons.length > 0 && (
+                      <div className="mt-3">
+                        <span className="font-medium">Optimal Codons:</span>
+                        <div className="text-sm text-gray-600 mt-1 flex flex-wrap gap-1">
+                          {viewedResult.optimalCodons.map(codon => (
+                            <span key={codon} className="bg-purple-100 px-2 py-1 rounded text-xs">{codon}</span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* RSCU Plot */}
+                {viewedResult.plotBlob && (
+                  <div>
+                    <h3 className="text-lg font-medium mb-3">RSCU Analysis Visualization</h3>
+                    <img
+                      src={URL.createObjectURL(viewedResult.plotBlob)}
+                      alt="RSCU Analysis Plot"
+                      className="w-full h-auto rounded shadow-lg"
+                    />
+                    <div className="mt-4 flex justify-end">
+                      <button
+                        onClick={() => ApiService.downloadFile(viewedResult.plotBlob!, viewedResult.plotFilename!)}
+                        className="bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700"
+                      >
+                        Download Plot
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Data Files */}
+                <div>
+                  <h3 className="text-lg font-medium mb-3">Data Files</h3>
+                  <div className="space-y-2">
+                    {viewedResult.rscuHighBlob && viewedResult.rscuHighFilename && (
+                      <div className="flex items-center justify-between bg-gray-50 p-3 rounded">
+                        <span className="text-sm">{viewedResult.rscuHighFilename}</span>
+                        <button
+                          onClick={() => ApiService.downloadFile(viewedResult.rscuHighBlob!, viewedResult.rscuHighFilename!)}
+                          className="bg-green-600 text-white px-3 py-1 rounded text-sm hover:bg-green-700"
+                        >
+                          Download
+                        </button>
+                      </div>
+                    )}
+                    {viewedResult.deltaRscuBlob && viewedResult.deltaRscuFilename && (
+                      <div className="flex items-center justify-between bg-gray-50 p-3 rounded">
+                        <span className="text-sm">{viewedResult.deltaRscuFilename}</span>
+                        <button
+                          onClick={() => ApiService.downloadFile(viewedResult.deltaRscuBlob!, viewedResult.deltaRscuFilename!)}
+                          className="bg-green-600 text-white px-3 py-1 rounded text-sm hover:bg-green-700"
+                        >
+                          Download
+                        </button>
+                      </div>
+                    )}
+                    {viewedResult.summaryBlob && viewedResult.summaryFilename && (
+                      <div className="flex items-center justify-between bg-gray-50 p-3 rounded">
+                        <span className="text-sm">{viewedResult.summaryFilename}</span>
+                        <button
+                          onClick={() => ApiService.downloadFile(viewedResult.summaryBlob!, viewedResult.summaryFilename!)}
+                          className="bg-green-600 text-white px-3 py-1 rounded text-sm hover:bg-green-700"
+                        >
+                          Download
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Download All as ZIP */}
+                <div className="pt-4 border-t">
+                  <button
+                    onClick={() => handleDownload(viewedResult)}
+                    className="w-full bg-purple-600 text-white px-4 py-2 rounded hover:bg-purple-700"
+                  >
+                    Download All RSCU Results as ZIP
                   </button>
                 </div>
               </div>

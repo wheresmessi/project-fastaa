@@ -1,0 +1,2 @@
+Species,Num_Genes,High_Freq_Codons_Count,High_Freq_Codons,Optimal_Codons_Count,Optimal_Codons
+Amaranthus_blitoides,59,31,"AAA, AAT, ACA, ACT, AGA, AGT, ATG, ATT, CAA, CAT, CCA, CCT, CGA, CGT, CTT, GAA, GAT, GCA, GCT, GGA, GGT, GTA, GTT, TAT, TCA, TCT, TGG, TGT, TTA, TTG, TTT",15,"ACT, ATT, CAA, CCT, CGA, CGT, CTT, GAA, GCT, GGT, GTA, TAT, TCT, TGT, TTA"
